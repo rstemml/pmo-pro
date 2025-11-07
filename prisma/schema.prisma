@@ -1,0 +1,524 @@
+// PMO Pro - Database Schema
+// Based on SRS Data Model Section 5
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// AUTHENTICATION & USERS
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  role          UserRole  @default(DEVELOPER)
+
+  // Azure AD fields
+  azureAdId     String?   @unique
+  department    String?
+  jobTitle      String?
+
+  // Relationships
+  accounts      Account[]
+  sessions      Session[]
+
+  // PMO relationships
+  assignedLeads      Lead[]        @relation("AssignedConsultant")
+  createdProjects    Project[]     @relation("ProjectCreator")
+  projectMemberships ProjectMember[]
+  assignedTasks      Task[]        @relation("TaskAssignee")
+  createdTasks       Task[]        @relation("TaskCreator")
+  estimations        Estimation[]
+  activities         Activity[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================================================
+// LEAD MANAGEMENT (Section 3.1)
+// ============================================================================
+
+model Lead {
+  id                  String            @id @default(cuid())
+  companyName         String
+  contactPerson       String
+  email               String
+  phone               String
+  projectDescription  String            @db.Text
+  estimatedBudget     Float?
+  budgetCurrency      String            @default("EUR")
+  desiredTimeframe    String?
+
+  // Status tracking
+  status              LeadStatus        @default(BACKLOG)
+  qualificationStatus QualificationStatus?
+  qualificationNotes  String?           @db.Text
+
+  // Assignment
+  assignedConsultantId String?
+  assignedConsultant   User?            @relation("AssignedConsultant", fields: [assignedConsultantId], references: [id])
+
+  // SLA tracking
+  receivedAt          DateTime          @default(now())
+  firstResponseAt     DateTime?
+
+  // Relationships
+  projects            Project[]
+  activities          Activity[]
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([status])
+  @@index([assignedConsultantId])
+  @@map("leads")
+}
+
+// ============================================================================
+// PROJECT MANAGEMENT (Section 3.5)
+// ============================================================================
+
+model Project {
+  id                String        @id @default(cuid())
+  projectName       String
+  projectCode       String        @unique // e.g., PMO-2024-001
+
+  // Lead relationship
+  leadId            String
+  lead              Lead          @relation(fields: [leadId], references: [id])
+
+  // Status
+  status            ProjectStatus @default(PLANNING)
+  phase             ProjectPhase  @default(DISCOVERY)
+  projectType       ProjectType
+
+  // Financial
+  budget            Float
+  budgetCurrency    String        @default("EUR")
+  actualCosts       Float         @default(0)
+  pricingModel      PricingModel  @default(FIXED_PRICE)
+
+  // Timeline
+  startDate         DateTime?
+  endDate           DateTime?
+  goLiveDate        DateTime?
+
+  // Technical
+  techStack         String[]
+  azureSubscription String?
+  repositoryUrl     String?
+
+  // Documentation
+  requirements      String?       @db.Text
+  notes             String?       @db.Text
+
+  // Relationships
+  creator           User          @relation("ProjectCreator", fields: [creatorId], references: [id])
+  creatorId         String
+
+  members           ProjectMember[]
+  sprints           Sprint[]
+  tasks             Task[]
+  estimations       Estimation[]
+  activities        Activity[]
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status])
+  @@index([phase])
+  @@index([leadId])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id            String       @id @default(cuid())
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role          ProjectRole
+  allocation    Int          @default(100) // Percentage
+  joinedAt      DateTime     @default(now())
+  leftAt        DateTime?
+
+  @@unique([projectId, userId])
+  @@map("project_members")
+}
+
+// ============================================================================
+// SPRINT MANAGEMENT (Section 3.5.1)
+// ============================================================================
+
+model Sprint {
+  id                    String   @id @default(cuid())
+  sprintNumber          Int
+  projectId             String
+  project               Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Timeline
+  startDate             DateTime
+  endDate               DateTime
+
+  // Metrics
+  plannedStoryPoints    Int      @default(0)
+  completedStoryPoints  Int      @default(0)
+
+  // Goals and Notes
+  sprintGoal            String?  @db.Text
+  sprintReviewNotes     String?  @db.Text
+  retrospectiveNotes    String?  @db.Text
+
+  // Status
+  status                SprintStatus @default(PLANNED)
+
+  // Relationships
+  tasks                 Task[]
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([projectId, sprintNumber])
+  @@index([projectId])
+  @@index([status])
+  @@map("sprints")
+}
+
+// ============================================================================
+// TASK MANAGEMENT (Section 5.1)
+// ============================================================================
+
+model Task {
+  id              String       @id @default(cuid())
+  title           String
+  description     String?      @db.Text
+
+  // Relationships
+  projectId       String
+  project         Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  sprintId        String?
+  sprint          Sprint?      @relation(fields: [sprintId], references: [id])
+
+  assigneeId      String?
+  assignee        User?        @relation("TaskAssignee", fields: [assigneeId], references: [id])
+
+  creatorId       String
+  creator         User         @relation("TaskCreator", fields: [creatorId], references: [id])
+
+  // Task details
+  status          TaskStatus   @default(TODO)
+  priority        TaskPriority @default(MEDIUM)
+  storyPoints     Int?
+
+  // Timeline
+  dueDate         DateTime?
+  completedAt     DateTime?
+
+  // Ordering
+  order           Int          @default(0)
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([projectId])
+  @@index([sprintId])
+  @@index([assigneeId])
+  @@index([status])
+  @@map("tasks")
+}
+
+// ============================================================================
+// ESTIMATION ENGINE (Section 3.3)
+// ============================================================================
+
+model Estimation {
+  id                    String   @id @default(cuid())
+  projectId             String
+  project               Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  version               Int      @default(1)
+
+  // Framework components (stored as JSON)
+  frameworkComponents   Json     // { auth: 0, azureSetup: 2, frontend: 0, monitoring: 1 }
+  customDevelopment     Json     // Custom work breakdown
+
+  // Risk factors
+  riskFactors           Json     // { newTechnology: 1.3, legacyIntegration: 1.2, ... }
+
+  // Totals
+  totalPersonDays       Float
+  totalCost             Float
+  confidenceLevel       Int      @default(70) // Percentage
+
+  // AI factor consideration
+  aiToolUsage           Boolean  @default(true)
+  aiReductionFactor     Float    @default(0.5) // 40-60% reduction
+
+  // Documentation
+  notes                 String?  @db.Text
+  assumptions           String?  @db.Text
+
+  // Metadata
+  createdById           String
+  createdBy             User     @relation(fields: [createdById], references: [id])
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([projectId])
+  @@map("estimations")
+}
+
+// ============================================================================
+// COMPONENT LIBRARY (Section 3.3.1)
+// ============================================================================
+
+model FrameworkComponent {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  description     String?  @db.Text
+  category        String
+
+  // Effort
+  personDays      Float
+  complexity      String   // LOW, MEDIUM, HIGH
+
+  // Reusability
+  reusable        Boolean  @default(true)
+  dependencies    String[] // Other component names
+
+  // Technical details
+  technologies    String[]
+  documentation   String?  @db.Text
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("framework_components")
+}
+
+model ProjectPattern {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  description     String?  @db.Text
+
+  // Effort range
+  minPersonDays   Float
+  maxPersonDays   Float
+
+  // Pattern details
+  components      String[] // Framework component names
+  customWork      Json     // Additional custom work description
+
+  // Usage tracking
+  usageCount      Int      @default(0)
+  successRate     Float?   // Based on project outcomes
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("project_patterns")
+}
+
+// ============================================================================
+// ACTIVITY LOG (Audit Trail)
+// ============================================================================
+
+model Activity {
+  id          String       @id @default(cuid())
+  type        ActivityType
+  entityType  EntityType
+  entityId    String
+
+  // Content
+  action      String
+  description String?
+  metadata    Json?
+
+  // Actor
+  userId      String?
+  user        User?        @relation(fields: [userId], references: [id])
+
+  // Relationships (optional for quick access)
+  projectId   String?
+  project     Project?     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  leadId      String?
+  lead        Lead?        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime     @default(now())
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("activities")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  CONSULTANT
+  TECH_LEAD
+  CLOUD_ENGINEER
+  DATA_SCIENTIST
+  DEVELOPER
+  VIEWER
+}
+
+enum LeadStatus {
+  BACKLOG
+  QUALIFYING
+  DISCOVERY
+  ESTIMATION
+  PROPOSAL
+  CONTRACTED
+  REJECTED
+  ARCHIVED
+}
+
+enum QualificationStatus {
+  GO
+  NO_GO
+  MORE_INFO
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum ProjectPhase {
+  DISCOVERY
+  ESTIMATION
+  PROPOSAL
+  CONTRACTED
+  KICKOFF
+  DEVELOPMENT
+  TESTING
+  DEPLOYMENT
+  MAINTENANCE
+  CLOSED
+}
+
+enum ProjectType {
+  AI_INTEGRATION
+  CUSTOM_DEVELOPMENT
+  AZURE_SETUP
+  CONSULTING
+  SUPPORT
+}
+
+enum PricingModel {
+  FIXED_PRICE
+  TIME_AND_MATERIAL
+  RETAINER
+}
+
+enum ProjectRole {
+  PROJECT_MANAGER
+  TECH_LEAD
+  CLOUD_ENGINEER
+  DATA_SCIENTIST
+  DEVELOPER
+  QA_ENGINEER
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  BLOCKED
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ActivityType {
+  CREATED
+  UPDATED
+  DELETED
+  STATUS_CHANGED
+  ASSIGNED
+  COMMENTED
+  COMPLETED
+}
+
+enum EntityType {
+  LEAD
+  PROJECT
+  SPRINT
+  TASK
+  ESTIMATION
+  USER
+}

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "appInsightsName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Application Insights resource"
+      }
+    },
+    "actionGroupId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the action group for notifications"
+      }
+    }
+  },
+  "variables": {
+    "appInsightsId": "[resourceId('Microsoft.Insights/components', parameters('appInsightsName'))]"
+  },
+  "resources": [
+    {
+      "type": "microsoft.insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "High-Response-Time",
+      "location": "global",
+      "properties": {
+        "description": "Alert when average response time exceeds 2 seconds",
+        "severity": 2,
+        "enabled": true,
+        "scopes": [
+          "[variables('appInsightsId')]"
+        ],
+        "evaluationFrequency": "PT5M",
+        "windowSize": "PT15M",
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "Response time",
+              "metricName": "requests/duration",
+              "operator": "GreaterThan",
+              "threshold": 2000,
+              "timeAggregation": "Average"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "actionGroupId": "[parameters('actionGroupId')]"
+          }
+        ]
+      }
+    },
+    {
+      "type": "microsoft.insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "High-Error-Rate",
+      "location": "global",
+      "properties": {
+        "description": "Alert when error rate exceeds 5%",
+        "severity": 1,
+        "enabled": true,
+        "scopes": [
+          "[variables('appInsightsId')]"
+        ],
+        "evaluationFrequency": "PT5M",
+        "windowSize": "PT15M",
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "Failed requests",
+              "metricName": "requests/failed",
+              "operator": "GreaterThan",
+              "threshold": 5,
+              "timeAggregation": "Count"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "actionGroupId": "[parameters('actionGroupId')]"
+          }
+        ]
+      }
+    },
+    {
+      "type": "microsoft.insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "Database-Connection-Failure",
+      "location": "global",
+      "properties": {
+        "description": "Alert on database connection failures",
+        "severity": 0,
+        "enabled": true,
+        "scopes": [
+          "[variables('appInsightsId')]"
+        ],
+        "evaluationFrequency": "PT1M",
+        "windowSize": "PT5M",
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "Database errors",
+              "metricName": "exceptions/count",
+              "operator": "GreaterThan",
+              "threshold": 3,
+              "timeAggregation": "Count"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "actionGroupId": "[parameters('actionGroupId')]"
+          }
+        ]
+      }
+    }
+  ]
+}
